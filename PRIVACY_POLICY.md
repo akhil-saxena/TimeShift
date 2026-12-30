@@ -1,10 +1,10 @@
-# Privacy Policy for Convert Timezone Extension
+# Privacy Policy for TimeShift
 
-**Last Updated: August 29, 2025**
+**Last Updated: December 30, 2026**
 
 ## Overview
 
-Convert Timezone is a Chrome extension that helps users convert dates and times between different timezones. We are committed to protecting your privacy and being transparent about our data practices.
+TimeShift is a Chrome extension that helps users convert dates and times between different timezones. We are committed to protecting your privacy and being transparent about our data practices.
 
 ## Data Collection
 
@@ -18,21 +18,20 @@ Convert Timezone is a Chrome extension that helps users convert dates and times 
 
 ## Local Storage
 
-The extension only stores timezone preferences locally in your browser:
+The extension stores a few preferences locally in your browser:
 
-- Your preferred "From" and "To" timezone selections
-- All data stays on your device
-- Data is never shared or transmitted anywhere
-- You can clear this data anytime through browser settings
+- Your settings: theme, time format, home timezone and copy format
+- The last "From" and "To" timezones you picked, the zones you added, and recently used zones
+- Text you select and send through the right-click menu, held only until the popup opens
+
+All of this stays on your device and is never shared or transmitted. You can clear it from the extension's settings, or by removing the extension.
 
 ## Permissions Explained
 
-Our extension requests minimal permissions only for core functionality:
+The extension asks for two permissions:
 
-- **activeTab**: To read selected text when you use the right-click context menu
-- **contextMenus**: To add "Convert Time" option to your right-click menu  
-- **storage**: To save your timezone preferences locally in your browser
-- **scripting**: To extract time text from webpages for automatic conversion
+- **contextMenus**: To add the convert option to your right-click menu. Chrome passes the extension only the text you selected, and only when you choose that option
+- **storage**: To save the preferences listed above in your browser
 
 ## How It Works
 

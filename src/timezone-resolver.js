@@ -35,6 +35,16 @@ function resolveTimezone(args) {
 
     // Priority 1: Explicit offset (GMT-5, UTC+5:30) — highest, unambiguous
     if (offset !== null) {
+        // "9 AM (GMT+8) Singapore": the offset fixes the time, the named place gives the label.
+        const namedZone = cityZone || VERBOSE_TIMEZONE_MAP[verboseName] || ABBREVIATION_MAP[(abbreviation || '').toUpperCase()];
+        if (namedZone && getOffsetAtDate(namedZone, parsedDate) === offset) {
+            return {
+                zone: namedZone,
+                confidence: 'high',
+                confidenceDetail: `Resolved from explicit offset, matching ${namedZone}`
+            };
+        }
+
         const resolved = resolveFromOffset(offset, contextClues, parsedDate, userTimezone);
         if (resolved) {
             return {

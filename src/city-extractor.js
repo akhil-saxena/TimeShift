@@ -100,6 +100,15 @@ function extract(text) {
     }
   }
 
+  // A trailing Z on a clock time means UTC: "10:30Z"
+  if (signals.offset === null) {
+    const zuluMatch = t.match(/\b(\d{1,2}:\d{2}(?::\d{2})?)\s?Z\b/);
+    if (zuluMatch) {
+      signals.offset = 0;
+      t = t.replace(zuluMatch[0], zuluMatch[1] + ' ');
+    }
+  }
+
   // 2. Extract bracket context clues
   const bracketRegex = /\[([^\]]+)\]/g;
   let bracketMatch;
@@ -194,20 +203,29 @@ function extract(text) {
           }
         }
       }
+
+      // Any other single-word place counts when it opens or closes the text:
+      // "9:30 Berlin", "Denver 4 PM". Mid-sentence it is too likely to be an ordinary word.
+      if (!isBlocked && isSingleWord && isAsciiText(name)) {
+        const edgeMatch = matchAtEdge(t, name);
+        if (edgeMatch) {
+          signals.cityMatch = name.toLowerCase();
+          signals.cityZone = zone;
+          t = t.replace(edgeMatch, ' ');
+          break;
+        }
+      }
     }
   }
 
   // 6. Extract timezone abbreviations
   // Strip parenthetical offsets first so we don't match GMT/UTC inside them
   const strippedForAbbr = t.replace(/\((?:GMT|UTC)\s*[+-]\s*\d{1,2}:?\d{0,2}\)/gi, '');
-  for (const abbr of ALL_ABBREVIATIONS) {
-    const regex = new RegExp('\\b' + abbr + '\\b', 'i');
-    if (regex.test(strippedForAbbr)) {
-      signals.abbreviation = abbr.toUpperCase();
-      // Strip from cleaned text
-      t = t.replace(new RegExp('\\b' + abbr + '\\b', 'i'), ' ');
-      break;
-    }
+  // When several are written ("11am PT | 2pm ET"), the first belongs to the first time.
+  const firstAbbr = firstAbbreviationIn(strippedForAbbr);
+  if (firstAbbr) {
+    signals.abbreviation = firstAbbr.toUpperCase();
+    t = t.replace(new RegExp('\\b' + firstAbbr + '\\b', 'i'), ' ');
   }
 
   // 7. Clean up
@@ -218,6 +236,40 @@ function extract(text) {
     signals,
     normalizedInputText,
   };
+}
+
+/**
+ * The known abbreviation that appears earliest in the text, or null.
+ * ALL_ABBREVIATIONS is longest first, so "CEST" wins over "EST" at the same position.
+ */
+function firstAbbreviationIn(text) {
+  let first = null;
+  let firstIndex = Infinity;
+  for (const abbr of ALL_ABBREVIATIONS) {
+    const index = text.search(new RegExp('\\b' + abbr + '\\b', 'i'));
+    if (index !== -1 && index < firstIndex) {
+      first = abbr;
+      firstIndex = index;
+    }
+  }
+  return first;
+}
+
+const SHORT_NAME_MAX_LENGTH = 3;
+
+/**
+ * The name as written at the very start or end of the text, or null.
+ * Short names such as LA, NYC and UK must be in capitals, so "la" and "us" stay words.
+ */
+function matchAtEdge(text, name) {
+  const escaped = escapeRegex(name);
+  const atStart = text.match(new RegExp('^\\W*(' + escaped + ')\\b', 'i'));
+  const atEnd = text.match(new RegExp('\\b(' + escaped + ')\\W*$', 'i'));
+  const written = (atStart || atEnd)?.[1];
+  if (!written) return null;
+
+  const isShort = name.length <= SHORT_NAME_MAX_LENGTH;
+  return isShort && written !== written.toUpperCase() ? null : written;
 }
 
 /**

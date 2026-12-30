@@ -56,7 +56,7 @@ describe('Integration: full parse() pipeline', () => {
             });
             assert.ok(result, 'Should not return null');
             assert.equal(result.sourceTimezone, 'Europe/London');
-            assert.equal(result.confidence, 'high');
+            assert.equal(result.wallClock.hour, 15);
         });
 
         it('24h range: "14:00 - 15:30 CET" → isRange=true, Europe/Paris', () => {

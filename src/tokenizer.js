@@ -12,6 +12,53 @@ const TIME_REGEX = /\d{1,2}(?::\d{2})?\s*(?:AM|PM)?/i;
 // Also treat standalone AM/PM as time-adjacent markers
 const MERIDIEM_REGEX = /^(?:AM|PM)$/i;
 
+const MILITARY = '([01]\\d|2[0-3])([0-5]\\d)';
+
+/** 0900 hrs → 09:00, 1730 UTC → 17:30 UTC, and a bare "1500" → 15:00 (but not a year like 2026). */
+function normalizeMilitaryTime(text) {
+  let t = text;
+  t = t.replace(new RegExp('\\b' + MILITARY + '\\s*(?:hrs?|hours)\\b', 'gi'), '$1:$2');
+  t = t.replace(new RegExp('\\b' + MILITARY + '(?=\\s*(?:UTC|GMT|Z)\\b)', 'g'), '$1:$2');
+
+  const bare = t.match(new RegExp('^\\s*' + MILITARY + '(\\s+[A-Za-z]{2,5})?\\s*$'));
+  if (bare) {
+    const [, hours, minutes, zone] = bare;
+    const looksLikeAYear = !zone && /^(19|20)$/.test(hours);
+    if (!looksLikeAYear) t = `${hours}:${minutes}${zone || ''}`;
+  }
+  return t;
+}
+
+/** half past 3 → 3:30, quarter past 3 → 3:15, quarter to 5 → 4:45 */
+function normalizeSpokenTime(text) {
+  return text
+    .replace(/\bhalf\s+past\s+(\d{1,2})\b/gi, '$1:30')
+    .replace(/\b(?:a\s+)?quarter\s+past\s+(\d{1,2})\b/gi, '$1:15')
+    .replace(/\b(?:a\s+)?quarter\s+to\s+(\d{1,2})\b/gi, (_, hour) => `${hourBefore(Number(hour))}:45`);
+}
+
+function hourBefore(hour) {
+  return hour === 1 ? 12 : hour - 1;
+}
+
+/**
+ * "9-5 PST" → "9 AM - 5 PM PST". Only when a known abbreviation follows, so dates
+ * like "12-5" are left alone. A start later than the end means morning to afternoon;
+ * otherwise small hours are afternoon ("1-3") and the rest morning ("8-11").
+ */
+function normalizeOfficeHours(text) {
+  return text.replace(/\b(\d{1,2})\s*-\s*(\d{1,2})(\s+)([A-Za-z]{2,5})\b/g, (whole, from, to, gap, word) => {
+    const start = Number(from);
+    const end = Number(to);
+    const isHours = start >= 1 && start <= 12 && end >= 1 && end <= 12;
+    if (!isHours || !KNOWN_ABBREVIATIONS.has(word.toUpperCase())) return whole;
+
+    const startMeridiem = start > end || start >= 7 ? 'AM' : 'PM';
+    const endMeridiem = start > end ? 'PM' : startMeridiem;
+    return `${start} ${startMeridiem} - ${end} ${endMeridiem}${gap}${word}`;
+  });
+}
+
 /**
  * Phase 2A: Non-destructive normalization (always runs).
  * Returns { normalizedText, rawText }
@@ -68,6 +115,10 @@ function tokenizePhaseA(text) {
     tokenIdx++;
   }
   t = tokens.join('');
+
+  t = normalizeMilitaryTime(t);
+  t = normalizeSpokenTime(t);
+  t = normalizeOfficeHours(t);
 
   // 4. Normalize em-dash and en-dash
   t = t.replace(/[–—]/g, '-');

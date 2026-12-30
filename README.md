@@ -2,7 +2,7 @@
 
 # TimeShift — Global Timezone Converter
 
-Chrome extension that converts any time between timezones. Type it, paste it, or right-click a time on any page.
+Chrome extension that converts any time between timezones. Type it, paste it, or right-click a time on any page. Open it with `Alt+Shift+T` (`Option+Shift+T` on Mac).
 
 ## Install
 
@@ -26,7 +26,7 @@ Chrome extension that converts any time between timezones. Type it, paste it, or
 - **Forgiving about EST and EDT** — `3pm EST` in July is read as New York time, with a note that New York is on EDT then
 - **Day changes** — shows the date in the target zone and marks `+1 day` or `-1 day`
 - **Click to copy** — click the result, or any extra zone, to copy it
-- **Keyboard** — open with `Alt+Shift+T`; in the zone picker use the arrow keys and Enter
+- **Keyboard** — open with `Alt+Shift+T` (`Option+Shift+T` on Mac); in the zone picker use the arrow keys and Enter
 - **Light and dark** — follows the system theme, or pick one
 
 ## Settings

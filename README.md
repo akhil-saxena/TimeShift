@@ -1,6 +1,8 @@
+<img src="icons/icon128.png" width="72" alt="TimeShift icon">
+
 # TimeShift — Global Timezone Converter
 
-Chrome extension that converts times between timezones. Right-click any time on the web and convert it instantly.
+Chrome extension that converts any time between timezones. Type it, paste it, or right-click a time on any page.
 
 ## Install
 
@@ -61,6 +63,10 @@ half past 3 pm GMT
 2026-03-08T02:30:00-05:00
 ```
 
+## Privacy
+
+TimeShift collects nothing and never connects to the internet. Your settings and saved zones are kept in your browser only, and it asks for two permissions: `contextMenus` for the right-click option and `storage` for those preferences. See the full [privacy policy](PRIVACY_POLICY.md).
+
 ## Development
 
 ```bash
@@ -69,3 +75,7 @@ npm test          # unit tests
 npm run build     # builds libs/chrono.bundle.js
 npm run package   # builds TimeShift.zip
 ```
+
+## License
+
+[MIT](LICENSE). The bundled Geist and Geist Mono fonts are under the [SIL Open Font License](fonts/OFL.txt).

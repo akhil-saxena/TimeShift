@@ -1,12 +1,18 @@
 /**
- * Date Constructor — Stage 4 of the parsing pipeline.
- * Converts wall-clock time components in a source timezone to a UTC Date object.
- * Uses Intl.DateTimeFormat to compute offsets — no moment-timezone dependency.
+ * Date Constructor — turns a wall-clock time in a timezone into a UTC Date.
+ * Uses Intl.DateTimeFormat for offsets, so daylight saving follows the browser's data.
  */
 
-function constructDateInTimezone(year, month, day, hour, minute, second, ianaZone) {
-    const roughUtc = new Date(Date.UTC(year, month, day, hour, minute, second));
+const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * @param {number} month - 0-indexed, as in the Date constructor
+ * @returns {Date} The instant at which clocks in the zone show the given time.
+ *   A time repeated when clocks go back resolves to its first occurrence.
+ *   A time skipped when clocks go forward resolves to the same amount of time after the change.
+ */
+function constructDateInTimezone(year, month, day, hour, minute, second, ianaZone) {
+    const wallMs = Date.UTC(year, month, day, hour, minute, second);
     const formatter = new Intl.DateTimeFormat('en-US', {
         timeZone: ianaZone,
         year: 'numeric', month: 'numeric', day: 'numeric',
@@ -14,38 +20,23 @@ function constructDateInTimezone(year, month, day, hour, minute, second, ianaZon
         hourCycle: 'h23'
     });
 
-    const offsetMs = computeOffsetMs(formatter, roughUtc);
-    const realUtc = new Date(roughUtc.getTime() - offsetMs);
+    // The zone's offset a day either side covers both sides of any clock change.
+    const offsetBefore = offsetMsAt(formatter, wallMs - DAY_MS);
+    const offsetAfter = offsetMsAt(formatter, wallMs + DAY_MS);
+    const candidates = [wallMs - offsetBefore, wallMs - offsetAfter];
 
-    // Verify by round-tripping
-    const verifyParts = formatter.formatToParts(realUtc);
-    const vHour = parseInt(verifyParts.find(p => p.type === 'hour').value);
-    const vMinute = parseInt(verifyParts.find(p => p.type === 'minute').value);
-    const vDay = parseInt(verifyParts.find(p => p.type === 'day').value);
+    const showsWallTime = (utcMs) => utcMs + offsetMsAt(formatter, utcMs) === wallMs;
+    const matching = candidates.filter(showsWallTime);
 
-    // Determine whether the round-trip result needs correction:
-    // - If vDay is wrong (not matching a cross-midnight scenario), recompute.
-    // - If vHour is *less* than requested (clock went backwards — wrong offset direction), recompute.
-    // - If vHour matches exactly but vMinute is off, recompute.
-    // - If vHour > hour on the same day, the input fell in a DST spring-forward gap and the
-    //   clock snapped forward naturally — this is the correct behavior, accept pass 1.
-    const dayMismatch = vDay !== day;
-    const hourBehind = !dayMismatch && vHour < hour;
-    const minuteMismatch = !dayMismatch && vHour === hour && vMinute !== minute;
-
-    if (dayMismatch || hourBehind || minuteMismatch) {
-        const secondOffsetMs = computeOffsetMs(formatter, realUtc);
-        return new Date(roughUtc.getTime() - secondOffsetMs);
-    }
-
-    return realUtc;
+    const isSkippedTime = matching.length === 0;
+    return new Date(isSkippedTime ? wallMs - offsetBefore : Math.min(...matching));
 }
 
-function computeOffsetMs(formatter, utcDate) {
-    const parts = formatter.formatToParts(utcDate);
-    const get = (type) => parseInt(parts.find(p => p.type === type).value);
-    const tzWallMs = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-    return tzWallMs - utcDate.getTime();
+function offsetMsAt(formatter, utcMs) {
+    const parts = formatter.formatToParts(new Date(utcMs));
+    const get = (type) => parseInt(parts.find(p => p.type === type).value, 10);
+    const zoneWallMs = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+    return zoneWallMs - Math.floor(utcMs / 1000) * 1000;
 }
 
 module.exports = { constructDateInTimezone };

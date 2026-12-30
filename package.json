@@ -1,12 +1,13 @@
 {
   "name": "timeshift-extension",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "description": "TimeShift: Global Timezone Converter - Chrome Extension",
   "scripts": {
     "build": "esbuild src/chrono-bundle.js --bundle --minify --outfile=libs/chrono.bundle.js --format=iife --global-name=TimeShiftParser",
     "build:dev": "esbuild src/chrono-bundle.js --bundle --outfile=libs/chrono.bundle.js --format=iife --global-name=TimeShiftParser --sourcemap",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "package": "rm -f TimeShift.zip && zip -r -X TimeShift.zip manifest.json background.js popup.html popup.css popup.js popup-data.js popup-format.js zones.js theme.js libs fonts icons -x 'icons/icon.svg' 'icons/icon256.png'"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

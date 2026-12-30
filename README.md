@@ -4,7 +4,7 @@ Chrome extension that converts times between timezones. Right-click any time on 
 
 ## Install
 
-**[Download TimeShift.zip](https://github.com/akhil-saxena/convert-timezone/releases/latest/download/TimeShift.zip)**
+**[Download TimeShift.zip](https://github.com/akhil-saxena/TimeShift/releases/latest/download/TimeShift.zip)**
 
 1. Download and unzip
 2. Open `chrome://extensions`
@@ -14,13 +14,33 @@ Chrome extension that converts times between timezones. Right-click any time on 
 
 ## Features
 
-- **NLP-powered parsing** — handles any time format from any website
-- **Right-click to convert** — select text like `3 PM EST` or `12 PM (GMT-5:00) Eastern [US & Canada]`, right-click, and get instant conversion
-- **Smart timezone detection** — disambiguates CST (US Central vs China), IST (India vs Israel), BST (British vs Bangladesh) using context clues
-- **Dynamic offsets** — always shows current DST state, never stale
-- **"Now" button** — one-click to convert your current time to another timezone
-- **Copy result** — click to copy the converted time to clipboard
-- **Time ranges** — handles `2 PM - 4 PM EST` correctly, including cross-midnight
+- **Type, paste or right-click** — enter a time in the popup, or select text like `3 PM EST` on any page and right-click to convert it
+- **Reads messy text** — handles lines such as `12 PM (GMT-5:00) Eastern [US & Canada]` and tells CST (US Central or China), IST (India or Israel) and BST (British or Bangladesh) apart from context
+- **Live clock** — with nothing typed, the popup shows the current time in your target zone
+- **Extra zones** — keep up to five zones you check often; every conversion shows in all of them
+- **Time ranges** — converts `2 PM - 4 PM EST`, including ranges that cross midnight
+- **Several times at once** — for `Doors 7pm, show 8pm CST` the first is the main result and the rest are listed below it
+- **Relative days** — understands `tomorrow 9:30 Berlin` and `next Friday 3pm CET`
+- **Forgiving about EST and EDT** — `3pm EST` in July is read as New York time, with a note that New York is on EDT then
+- **Day changes** — shows the date in the target zone and marks `+1 day` or `-1 day`
+- **Click to copy** — click the result, or any extra zone, to copy it
+- **Keyboard** — open with `Alt+Shift+T`; in the zone picker use the arrow keys and Enter
+- **Light and dark** — follows the system theme, or pick one
+
+## Settings
+
+Open them with the sliders button at the top right of the popup.
+
+| Setting | What it does |
+| --- | --- |
+| Theme | System, light or dark |
+| Time format | 12-hour or 24-hour |
+| Show seconds | Adds seconds to every time |
+| Home timezone | Detected from your computer, or one you choose |
+| Remember the zones I pick | Keeps the last From and To for next time |
+| Right-click converts to my home zone | Times selected on a page always show in your home zone |
+| Copy | Both times (`3:00 PM New York → 1:30 AM Kolkata`) or the result only |
+| Clear settings and saved zones | Returns the extension to how it was installed |
 
 ## Supported Formats
 
@@ -34,13 +54,18 @@ The ceremony begins at 7:00 PM CET on March 20th
 Kickoff: 8 PM ET (Saturday, March 15)
 3pm BST / 10am ET
 14:00 - 15:30 CET
-12:00 AM GMT-5
+9-5 PST
+tomorrow 9:30 Berlin
+half past 3 pm GMT
+0900 UTC
+2026-03-08T02:30:00-05:00
 ```
 
 ## Development
 
 ```bash
 npm install
-npm test        # 65 tests
-npm run build   # builds libs/chrono.bundle.js
+npm test          # unit tests
+npm run build     # builds libs/chrono.bundle.js
+npm run package   # builds TimeShift.zip
 ```

@@ -13,7 +13,7 @@ const CITY_DICTIONARY = {
   'new york': 'America/New_York', 'nyc': 'America/New_York', 'manhattan': 'America/New_York',
   'los angeles': 'America/Los_Angeles', 'la': 'America/Los_Angeles', 'san francisco': 'America/Los_Angeles',
   'chicago': 'America/Chicago', 'denver': 'America/Denver',
-  'phoenix': 'America/Phoenix', 'anchorage': 'America/Anchorage', 'honolulu': 'Pacific/Honolulu',
+  'phoenix': 'America/Phoenix', 'arizona': 'America/Phoenix', 'anchorage': 'America/Anchorage', 'honolulu': 'Pacific/Honolulu',
   'toronto': 'America/Toronto', 'vancouver': 'America/Vancouver', 'montreal': 'America/Toronto',
   'mexico city': 'America/Mexico_City', 'bogota': 'America/Bogota',
   'lima': 'America/Lima', 'santiago': 'America/Santiago',

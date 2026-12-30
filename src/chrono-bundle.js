@@ -17,7 +17,7 @@ const { tokenizePhaseA, tokenizePhaseB } = require('./tokenizer.js');
 const { extract } = require('./city-extractor.js');
 const { resolveTimezone, getOffsetAtDate } = require('./timezone-resolver.js');
 const { constructDateInTimezone } = require('./date-constructor.js');
-const { AMBIGUOUS_ABBREVIATIONS } = require('./timezone-data.js');
+const { AMBIGUOUS_ABBREVIATIONS, ABBREVIATION_MAP } = require('./timezone-data.js');
 
 /**
  * Known offsets for ambiguous abbreviation candidates.
@@ -131,179 +131,292 @@ function parseWithLocale(locale, text) {
     return results;
 }
 
+const NUMERIC_OFFSET = /(?:[+-]\d{1,2}:?\d{2}|\dZ)\s*$/;
+const RELATIVE_PHRASE = /\b(?:now|ago|from now)\b|^in\s/i;
+
 /**
- * Main parse function — 6-stage pipeline.
+ * Parse English text. Casual mode understands relative days ("tomorrow",
+ * "next Friday"); strict mode is the fallback when casual finds no clock time.
+ */
+function parseEnglish(text) {
+    const casual = chrono.casual.parse(text).filter(hasClockTime);
+    return casual.length > 0 ? casual : chrono.strict.parse(text);
+}
+
+function hasClockTime(chronoResult) {
+    return chronoResult.start.isCertain('hour');
+}
+
+/**
+ * Abbreviations that name one fixed offset. "EST" is UTC-5 even in July, when
+ * New York itself is on EDT. Used to notice a label that does not match the season.
+ * Generic names (ET, PT) are absent: they always follow the zone.
+ */
+const FIXED_OFFSET_ABBREVIATIONS = {
+    EST: -300, EDT: -240, CST: -360, CDT: -300, MST: -420, MDT: -360, PST: -480, PDT: -420,
+    AKST: -540, AKDT: -480,
+    WET: 0, WEST: 60, BST: 60, CET: 60, CEST: 120, EET: 120, EEST: 180,
+    AEST: 600, AEDT: 660, ACST: 570, ACDT: 630, NZST: 720, NZDT: 780,
+};
+
+const MAX_OTHER_TIMES = 4;
+const MINUTE_MS = 60000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const SEGMENT_SEPARATOR = /\s+\/\s+|\s*\|\s*|\s*;\s*|,\s+|\n+/;
+const CLOCK_TIME = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\b\d{1,2}:\d{2}\b|\bnoon\b|\bmidnight\b/i;
+
+/**
+ * Parse the first time in the text, and list any further times after it.
  *
  * @param {string} text - Raw text to parse
  * @param {object} options
- * @param {string} options.userTimezone - User's IANA timezone (e.g. "Asia/Kolkata")
- * @returns {object|null} Parsed result or null if no time found
+ * @param {string} options.userTimezone - IANA zone to assume when the text names none
+ * @returns {object|null} The parsed time, with the rest of the text's times in
+ *   `otherTimes`, or null if no time was found
  */
 function parse(text, options = {}) {
-    const userTimezone = options.userTimezone || 'UTC';
+    const first = parseOne(text, options);
+    if (!first) return null;
 
-    // ---- Stage 1: Sanitize ----
+    first.otherTimes = parseOtherTimes(text, first, options.userTimezone);
+    return first;
+}
+
+/**
+ * Times written after the first one: "Doors 7pm, show 8pm CST".
+ * They share the first time's date, and its zone when they name none.
+ * Repeats of the same instant ("9 AM PT / 12 PM ET") are dropped.
+ */
+function parseOtherTimes(text, first, userTimezone) {
+    const segments = splitIntoTimeSegments(text);
+    if (segments.length < 2) return [];
+
+    const { year, month, day } = first.wallClock;
+    const impliedDate = { year, month, day };
+    const seenInstants = new Set([first.utcDate.getTime()]);
+    const others = [];
+
+    for (const segment of segments.slice(1)) {
+        let parsed = parseOne(segment, { userTimezone, impliedDate });
+        if (parsed && parsed.confidence === 'low') {
+            parsed = parseOne(segment, { userTimezone: first.sourceTimezone, impliedDate });
+        }
+        if (!parsed || seenInstants.has(parsed.utcDate.getTime())) continue;
+        seenInstants.add(parsed.utcDate.getTime());
+        others.push(parsed);
+    }
+    return others.slice(0, MAX_OTHER_TIMES);
+}
+
+/** Split on separators, keeping each piece with the clock time it belongs to. */
+function splitIntoTimeSegments(text) {
+    const segments = [];
+    let current = '';
+    for (const piece of String(text).split(SEGMENT_SEPARATOR)) {
+        current = current ? `${current}, ${piece}` : piece;
+        if (CLOCK_TIME.test(current)) {
+            segments.push(current);
+            current = '';
+        }
+    }
+    if (current && segments.length > 0) {
+        segments[segments.length - 1] += `, ${current}`;
+    }
+    return segments;
+}
+
+function parseOne(text, { userTimezone = 'UTC', impliedDate = null } = {}) {
     const sanitized = sanitize(text);
     if (!sanitized) return null;
 
-    // ---- Stage 2A: Tokenizer Phase A (non-destructive) ----
     const { normalizedText, rawText } = tokenizePhaseA(sanitized);
-
-    // ---- Stage 3: City & Timezone Extractor ----
     const { cleanedText, signals, normalizedInputText } = extract(normalizedText);
-
-    // ---- Stage 4: Locale Detection + Chrono Parse ----
     const detectedLocale = detectLocale(rawText);
 
-    let chronoResults = [];
+    const chronoResult = findClockTime(cleanedText, detectedLocale);
+    if (!chronoResult) return null;
 
-    if (detectedLocale !== 'en') {
-        // Non-English locale: feed Stage 2A output (non-destructive only) to locale parser
-        chronoResults = parseWithLocale(detectedLocale, cleanedText);
+    adoptOffsetSeenByChrono(signals, chronoResult);
 
-        // If locale parser fails, apply Stage 2B and try English
-        if (chronoResults.length === 0) {
-            const phaseBText = tokenizePhaseB(cleanedText);
-            chronoResults = chrono.strict.parse(phaseBText);
-        }
-    } else {
-        // English locale: apply Stage 2B normalization first
-        const phaseBText = tokenizePhaseB(cleanedText);
-        chronoResults = chrono.strict.parse(phaseBText);
-    }
+    const start = wallClockOf(chronoResult.start);
+    const hasExplicitDate = ['day', 'month', 'year'].some(part => chronoResult.start.isCertain(part));
+    const zone = resolveZone(signals, start, userTimezone, normalizedInputText);
 
-    // If still no result, try fallback locales (it, sv, uk) as last resort
-    if (chronoResults.length === 0) {
-        for (const fallbackLocale of FALLBACK_LOCALES) {
-            if (fallbackLocale === detectedLocale) continue; // already tried
-            chronoResults = parseWithLocale(fallbackLocale, cleanedText);
-            if (chronoResults.length > 0) break;
-        }
-    }
+    const dateIsImplied = !hasExplicitDate && !chronoResult.start.isCertain('weekday');
+    const startDate = dateIsImplied
+        ? impliedDate || todayIn(zone.name, signals.offset)
+        : start;
+    const wallClock = { ...start, year: startDate.year, month: startDate.month, day: startDate.day };
 
-    if (chronoResults.length === 0) {
-        return null;
-    }
+    noteMismatchedAbbreviation(signals, zone, wallClock);
 
-    const chronoResult = chronoResults[0];
-    const startComp = chronoResult.start;
-
-    // Reject date-only input: chrono parsed something but no explicit time component
-    if (!startComp.isCertain('hour')) {
-        return null;
-    }
-
-    // Extract time components from chrono
-    const year = startComp.get('year');
-    const month = startComp.get('month') - 1; // JS months are 0-indexed
-    const day = startComp.get('day');
-    const hour = startComp.get('hour');
-    const minute = startComp.get('minute');
-    const second = startComp.get('second') || 0;
-
-    // Build a rough date for timezone resolution
-    const roughDate = new Date(Date.UTC(year, month, day, hour, minute, second));
-
-    // ---- Stage 5: Timezone Resolution ----
-    const resolved = resolveTimezone({
-        signals,
-        parsedDate: roughDate,
-        userTimezone,
-    });
-
-    let effectiveZone = resolved.zone;
-    let confidence = resolved.confidence;
-    let confidenceDetail = resolved.confidenceDetail;
-
-    // Chrono offset disambiguation for ambiguous abbreviations:
-    // If Stage 3 found an ambiguous abbreviation, try parsing the pre-extraction text
-    // through chrono to get its timezone offset interpretation. This helps disambiguate
-    // cases like BST where chrono knows the offset is +1 (Europe/London) not +6 (Asia/Dhaka).
-    if (signals.abbreviation && AMBIGUOUS_ABBREVIATIONS[signals.abbreviation] && confidence === 'medium') {
-        const chronoWithAbbr = chrono.strict.parse(normalizedInputText);
-        if (chronoWithAbbr.length > 0) {
-            const abbrStart = chronoWithAbbr[0].start;
-            const chronoOffset = abbrStart.isCertain('timezoneOffset')
-                ? abbrStart.get('timezoneOffset')
-                : null;
-            if (chronoOffset !== null) {
-                const ambiguous = AMBIGUOUS_ABBREVIATIONS[signals.abbreviation];
-                const candidates = Object.keys(ambiguous.candidates);
-                for (const zone of candidates) {
-                    const key = signals.abbreviation + ':' + zone;
-                    const knownOffset = ABBR_ZONE_OFFSETS[key];
-                    if (knownOffset !== undefined && knownOffset === chronoOffset) {
-                        effectiveZone = zone;
-                        confidence = 'high';
-                        confidenceDetail = `Detected ${signals.abbreviation} (${zone}) via chrono offset`;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    // ---- Stage 6: Date Construction ----
-    let utcDate;
-    if (signals.offset !== null) {
-        // Direct offset computation: wallTime - offset = UTC
-        const wallMs = Date.UTC(year, month, day, hour, minute, second);
-        utcDate = new Date(wallMs - signals.offset * 60000);
-    } else {
-        utcDate = constructDateInTimezone(year, month, day, hour, minute, second, effectiveZone);
-    }
-
-    // Check if this is a range
-    const isRange = chronoResult.end !== null && chronoResult.end !== undefined;
-    let rangeEndUtcDate = null;
-    let rangeEndWallClock = null;
-
-    if (isRange) {
-        const endComp = chronoResult.end;
-        const endYear = endComp.get('year');
-        const endMonth = endComp.get('month') - 1;
-        let endDay = endComp.get('day');
-        const endHour = endComp.get('hour');
-        const endMinute = endComp.get('minute');
-        const endSecond = endComp.get('second') || 0;
-
-        // Cross-midnight: if end time < start time, advance end day by 1
-        if (endHour < hour || (endHour === hour && endMinute < minute)) {
-            endDay += 1;
-        }
-
-        if (signals.offset !== null) {
-            const endWallMs = Date.UTC(endYear, endMonth, endDay, endHour, endMinute, endSecond);
-            rangeEndUtcDate = new Date(endWallMs - signals.offset * 60000);
-        } else {
-            rangeEndUtcDate = constructDateInTimezone(
-                endYear, endMonth, endDay, endHour, endMinute, endSecond, effectiveZone
-            );
-        }
-
-        rangeEndWallClock = {
-            year: endYear,
-            month: endMonth,
-            day: endDay,
-            hour: endHour,
-            minute: endMinute,
-            second: endSecond,
-        };
-    }
+    const toUtc = (wall) => wallClockToUtc(wall, zone.name, signals.offset);
+    const rangeEndWallClock = chronoResult.end ? rangeEndOf(chronoResult, wallClock) : null;
 
     return {
-        utcDate,
-        sourceTimezone: effectiveZone,
-        confidence,
-        confidenceDetail,
-        isRange,
-        rangeEndUtcDate,
+        utcDate: toUtc(wallClock),
+        sourceTimezone: zone.name,
+        confidence: zone.confidence,
+        confidenceDetail: zone.confidenceDetail,
+        isRange: Boolean(rangeEndWallClock),
+        rangeEndUtcDate: rangeEndWallClock ? toUtc(rangeEndWallClock) : null,
         explicitOffset: signals.offset,
-        hasExplicitDate: startComp.isCertain('day') || startComp.isCertain('month') || startComp.isCertain('year'),
-        wallClock: { year, month, day, hour, minute, second },
+        hasExplicitDate,
+        wallClock,
         rangeEndWallClock,
         detectedLocale,
         cityMatch: signals.cityMatch || null,
+        otherTimes: [],
+    };
+}
+
+/** The first thing chrono finds that has a clock time, trying the detected language first. */
+function findClockTime(cleanedText, detectedLocale) {
+    let results = [];
+
+    if (detectedLocale !== 'en') {
+        results = parseWithLocale(detectedLocale, cleanedText);
+    }
+    if (results.length === 0) {
+        results = parseEnglish(tokenizePhaseB(cleanedText));
+    }
+    for (const locale of FALLBACK_LOCALES) {
+        if (results.length > 0) break;
+        if (locale !== detectedLocale) results = parseWithLocale(locale, cleanedText);
+    }
+    return results.find(hasClockTime) || null;
+}
+
+/**
+ * Chrono alone sees an offset written as a number ("14:00+05:30", "...T09:00:00Z")
+ * or implied by a relative phrase ("now", "in 2 hours"). Either way it fixes the instant.
+ * Offsets chrono guesses from a leftover abbreviation are ignored: they do not follow DST.
+ */
+function adoptOffsetSeenByChrono(signals, chronoResult) {
+    const offsetIsTrustworthy = NUMERIC_OFFSET.test(chronoResult.text) || RELATIVE_PHRASE.test(chronoResult.text);
+    if (signals.offset === null && offsetIsTrustworthy && chronoResult.start.isCertain('timezoneOffset')) {
+        signals.offset = chronoResult.start.get('timezoneOffset');
+    }
+}
+
+/** Chrono's components as plain fields. `month` is 0-indexed, as in the Date constructor. */
+function wallClockOf(components) {
+    return {
+        year: components.get('year'),
+        month: components.get('month') - 1,
+        day: components.get('day'),
+        hour: components.get('hour'),
+        minute: components.get('minute'),
+        second: components.get('second') || 0,
+    };
+}
+
+function wallMsOf({ year, month, day, hour, minute, second }) {
+    return Date.UTC(year, month, day, hour, minute, second);
+}
+
+function wallClockToUtc(wall, zoneName, offsetMinutes) {
+    if (offsetMinutes !== null) {
+        return new Date(wallMsOf(wall) - offsetMinutes * MINUTE_MS);
+    }
+    return constructDateInTimezone(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second, zoneName);
+}
+
+/** Today's date where the time was written, so "3pm EST" means today in New York. */
+function todayIn(zoneName, offsetMinutes) {
+    const offset = offsetMinutes ?? getOffsetAtDate(zoneName, new Date()) ?? 0;
+    const local = new Date(Date.now() + offset * MINUTE_MS);
+    return { year: local.getUTCFullYear(), month: local.getUTCMonth(), day: local.getUTCDate() };
+}
+
+function resolveZone(signals, wall, userTimezone, textWithAbbreviation) {
+    const resolved = resolveTimezone({ signals, parsedDate: new Date(wallMsOf(wall)), userTimezone });
+    const zone = { name: resolved.zone, confidence: resolved.confidence, confidenceDetail: resolved.confidenceDetail };
+
+    const isUnsettledAbbreviation = signals.abbreviation
+        && AMBIGUOUS_ABBREVIATIONS[signals.abbreviation]
+        && zone.confidence === 'medium';
+    return isUnsettledAbbreviation
+        ? settleByChronoOffset(zone, signals.abbreviation, textWithAbbreviation)
+        : zone;
+}
+
+/**
+ * For an ambiguous abbreviation, ask chrono which offset it reads from the original
+ * text. That separates BST as British (+1) from BST as Bangladesh (+6).
+ */
+function settleByChronoOffset(zone, abbreviation, textWithAbbreviation) {
+    const withAbbreviation = chrono.strict.parse(textWithAbbreviation)
+        .find(result => result.start.isCertain('timezoneOffset'));
+    if (!withAbbreviation) return zone;
+
+    const chronoOffset = withAbbreviation.start.get('timezoneOffset');
+    const candidates = Object.keys(AMBIGUOUS_ABBREVIATIONS[abbreviation].candidates);
+    const match = candidates.find(candidate => ABBR_ZONE_OFFSETS[`${abbreviation}:${candidate}`] === chronoOffset);
+    if (!match) return zone;
+
+    return {
+        name: match,
+        confidence: 'high',
+        confidenceDetail: `Detected ${abbreviation} (${match}) via chrono offset`,
+    };
+}
+
+/**
+ * "3pm EST" in July: EST is UTC-5 all year, but New York is on EDT then.
+ * People who write it nearly always mean New York time, so convert as local time
+ * and say that the label does not match the season.
+ */
+function noteMismatchedAbbreviation(signals, zone, wall) {
+    const fixedOffset = FIXED_OFFSET_ABBREVIATIONS[signals.abbreviation];
+    const abbreviationNamesThisZone = ABBREVIATION_MAP[signals.abbreviation] === zone.name;
+    if (fixedOffset === undefined || !abbreviationNamesThisZone || signals.offset !== null) return;
+
+    const instant = constructDateInTimezone(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second, zone.name);
+    const zoneOffset = getOffsetAtDate(zone.name, instant);
+    if (zoneOffset === fixedOffset) return;
+
+    zone.confidence = 'medium';
+    zone.confidenceDetail = `${signals.abbreviation} read as ${cityOf(zone.name)} time, `
+        + `which is ${formatOffset(zoneOffset)} on that date. `
+        + `For exactly ${formatOffset(fixedOffset)}, write ${formatOffset(fixedOffset)}.`;
+}
+
+function formatOffset(minutes) {
+    const sign = minutes < 0 ? '-' : '+';
+    const abs = Math.abs(minutes);
+    return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+function cityOf(zoneName) {
+    return zoneName.split('/').pop().replace(/_/g, ' ');
+}
+
+/**
+ * The end of a range, on the start's date plus however many days chrono put between them.
+ * An end that is still not after the start belongs to the next day ("11pm - 1am").
+ */
+function rangeEndOf(chronoResult, startWall) {
+    const chronoStart = wallClockOf(chronoResult.start);
+    const chronoEnd = wallClockOf(chronoResult.end);
+    const daysApart = Math.round(
+        (Date.UTC(chronoEnd.year, chronoEnd.month, chronoEnd.day)
+            - Date.UTC(chronoStart.year, chronoStart.month, chronoStart.day)) / DAY_MS
+    );
+
+    const end = { ...chronoEnd, year: startWall.year, month: startWall.month, day: startWall.day + daysApart };
+    if (wallMsOf(end) <= wallMsOf(startWall)) end.day += 1;
+
+    return normalised(end);
+}
+
+/** Roll an overflowing day (32 January) into the right month and year. */
+function normalised(wall) {
+    const date = new Date(wallMsOf(wall));
+    return {
+        year: date.getUTCFullYear(), month: date.getUTCMonth(), day: date.getUTCDate(),
+        hour: date.getUTCHours(), minute: date.getUTCMinutes(), second: date.getUTCSeconds(),
     };
 }
 

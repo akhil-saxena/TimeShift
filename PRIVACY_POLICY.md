@@ -37,7 +37,7 @@ The extension asks for two permissions:
 
 1. All timezone conversion happens locally on your device
 2. No internet connection required after installation
-3. All timezone data is bundled with the extension
+3. Timezone data comes from your browser, and the fonts are bundled with the extension
 4. No external APIs or services are used
 
 ## Third-Party Services
@@ -56,14 +56,13 @@ Any changes to this privacy policy will be reflected in extension updates. We wi
 
 If you have questions about this privacy policy or the extension:
 
-- **GitHub Issues**: Report issues or ask questions on our GitHub repository
-- **Extension Store**: Leave feedback on the Chrome Web Store page
+- **GitHub Issues**: [github.com/akhil-saxena/TimeShift/issues](https://github.com/akhil-saxena/TimeShift/issues)
 
 ## Your Rights
 
 - **Full Control**: All data stays on your device under your control
 - **Easy Removal**: Uninstall the extension to remove all stored preferences
-- **Transparency**: Our code and practices are open and clear
+- **Transparency**: The full source code is public at [github.com/akhil-saxena/TimeShift](https://github.com/akhil-saxena/TimeShift)
 
 ---
 
